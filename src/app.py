@@ -204,7 +204,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not isinstance(start_text, str):
                     raise ValueError("周起始日期格式无效")
                 start = week_start(date.fromisoformat(start_text))
-                today = date.today()
+                now = datetime.now()
+                today = now.date()
                 if week_dates(start)[-1] < today:
                     raise ValueError("过去周仅用于查看，不能重新生成")
                 subject_minutes = self.planner.update_subject_minutes(
@@ -214,28 +215,32 @@ class AppHandler(BaseHTTPRequestHandler):
                     data.get("subject_blocks", self.planner.subject_blocks())
                 )
                 dates = {day.isoformat() for day in week_dates(start)}
-                existing_plans = [
-                    plan for plan in self.planner.plans()
-                    if plan["date"] not in dates or plan["source"] != "auto" or plan["adjusted"]
-                    or date.fromisoformat(plan["date"]) < today
-                ]
+                all_plans = self.planner.plans()
                 existing_subjects = {
-                    plan.get("course") for plan in existing_plans
+                    plan.get("course") for plan in all_plans
                     if plan["date"] in dates and plan.get("course")
+                    and not self.planner.is_regenerable(plan, dates, now)
                 }
                 requested_subjects = list(dict.fromkeys(subjects))
+                # 已有手动、调整过或已开始任务的科目本次跳过，其余自动任务也原样保留，
+                # 否则这些科目会被删掉未来的任务却不再补排
+                keep_courses = set(requested_subjects) & existing_subjects
+                existing_plans = [
+                    plan for plan in all_plans
+                    if not self.planner.is_regenerable(plan, dates, now, keep_courses)
+                ]
                 generated = generate_weekly_plans(
                     self.planner.courses(),
                     existing_plans,
                     self.planner.settings(),
                     subjects,
                     start,
-                    now=datetime.now(),
+                    now=now,
                     subject_minutes=subject_minutes,
                     subject_blocks=subject_blocks,
                 )
                 items = self.planner.replace_generated_plans(
-                    generated, start, preserve_before=today,
+                    generated, start, preserve_before=now, keep_courses=keep_courses,
                 )
                 generated_subjects = {plan["course"] for plan in generated}
                 skipped_subjects = [

@@ -274,21 +274,41 @@ class PlannerStore:
         self._save(data)
         return settings
 
+    @staticmethod
+    def is_regenerable(
+        plan: dict,
+        dates: set[str],
+        preserve_before: date | None = None,
+        keep_courses: set[str] | None = None,
+    ) -> bool:
+        """判断任务能否被重新生成替换：本周、自动生成、未调整、尚未开始。
+
+        preserve_before 为 date 时保留该日期以前的任务；为 datetime 时
+        精确到分钟，今天已经开始的自动任务也保留。keep_courses 中的科目
+        本次不重新生成，其自动任务原样保留。
+        """
+        if plan["date"] not in dates or plan["source"] != "auto" or plan["adjusted"]:
+            return False
+        if keep_courses and plan.get("course") in keep_courses:
+            return False
+        if isinstance(preserve_before, datetime):
+            return f"{plan['date']}T{plan['start']}" >= preserve_before.strftime("%Y-%m-%dT%H:%M")
+        if preserve_before is not None:
+            return date.fromisoformat(plan["date"]) >= preserve_before
+        return True
+
     def replace_generated_plans(
         self,
         plans: list[dict],
         start_day: date,
         preserve_before: date | None = None,
+        keep_courses: set[str] | None = None,
     ) -> list[dict]:
         data = self._load()
         dates = {day.isoformat() for day in week_dates(start_day)}
         kept = [
             plan for plan in data["plans"]
-            if plan["date"] not in dates or plan["source"] != "auto" or plan["adjusted"]
-            or (
-                preserve_before is not None
-                and date.fromisoformat(plan["date"]) < preserve_before
-            )
+            if not self.is_regenerable(plan, dates, preserve_before, keep_courses)
         ]
         next_id = max((plan["id"] for plan in data["plans"]), default=0) + 1
         added = []
@@ -327,7 +347,11 @@ class PlannerStore:
         start, end = time_to_minutes(updated["start"]), time_to_minutes(updated["end"])
         if start >= end:
             raise ValueError("任务开始时间必须早于结束时间")
-        if now:
+        time_changed = existing is None or any(
+            updated[field] != existing.get(field) for field in ("date", "start", "end")
+        )
+        # 只校验新建或改动了时间的任务；已过去的任务仍可修改内容、关联错题
+        if now and time_changed:
             current_minutes = now.hour * 60 + now.minute
             if day < now.date() or (day == now.date() and start < current_minutes):
                 raise ValueError("任务不能安排在过去时段")

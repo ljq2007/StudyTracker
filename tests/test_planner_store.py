@@ -65,6 +65,44 @@ class PlannerStoreTests(unittest.TestCase):
         plans = self.store.plans()
         self.assertEqual([plan["date"] for plan in plans], ["2026-11-30", "2026-12-02"])
 
+    def test_regeneration_preserves_started_task_today(self):
+        morning = self.plan()
+        morning["date"] = "2026-12-03"
+        evening = self.plan()
+        evening.update(date="2026-12-03", start="19:00", end="19:45")
+        self.store.replace_generated_plans([morning, evening], date(2026, 11, 30))
+        self.store.replace_generated_plans(
+            [], date(2026, 11, 30), preserve_before=datetime(2026, 12, 3, 15, 0),
+        )
+        self.assertEqual([plan["start"] for plan in self.store.plans()], ["08:00"])
+
+    def test_regeneration_keeps_skipped_subject_tasks(self):
+        math = self.plan()
+        math["date"] = "2026-12-05"
+        english = self.plan()
+        english.update(date="2026-12-05", start="10:00", end="10:45", course="英语")
+        self.store.replace_generated_plans([math, english], date(2026, 11, 30))
+        self.store.replace_generated_plans(
+            [], date(2026, 11, 30), preserve_before=datetime(2026, 12, 3, 15, 0),
+            keep_courses={"数学分析"},
+        )
+        self.assertEqual([plan["course"] for plan in self.store.plans()], ["数学分析"])
+
+    def test_past_plan_content_can_still_be_edited(self):
+        item = self.store.create_plan({
+            "date": "2026-12-01", "start": "09:00", "end": "09:45", "problem": "复习",
+        })
+        now = datetime(2026, 12, 3, 15, 0)
+        updated = self.store.update_plan(item["id"], {
+            "date": "2026-12-01", "start": "09:00", "end": "09:45",
+            "problem": "已完成：极限", "mistake_ids": [],
+        }, now=now)
+        self.assertEqual(updated["problem"], "已完成：极限")
+        with self.assertRaisesRegex(ValueError, "过去时段"):
+            self.store.update_plan(item["id"], {
+                "date": "2026-12-02", "start": "09:00", "end": "09:45",
+            }, now=now)
+
     def test_manual_adjustment_cannot_conflict_with_course(self):
         self.store.add_courses([self.course()])
         added = self.store.replace_generated_plans([self.plan()], date(2026, 11, 30))
