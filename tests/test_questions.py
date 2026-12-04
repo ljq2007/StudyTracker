@@ -53,6 +53,35 @@ class QuestionSplitTests(unittest.TestCase):
         self.assertTrue(questions[1].startswith("二、填空题."))
         self.assertEqual(warnings, [])
 
+    def test_generic_section_headings_are_kept_with_questions(self):
+        questions, _ = split_questions([
+            "一、集合与函数\n（1）第一题\n（2）第二题\n二、极限\n（1）第三题",
+        ])
+        self.assertEqual(len(questions), 3)
+        self.assertTrue(questions[0].startswith("一、集合与函数"))
+        self.assertTrue(questions[2].startswith("二、极限"))
+
+    def test_ambiguous_chinese_numbered_stems_remain_questions(self):
+        for stem in ("下列说法正确的是", "若 x > 0，比较大小"):
+            with self.subTest(stem=stem):
+                questions, _ = split_questions([f"一、{stem}\n1. 后续题"])
+                self.assertEqual(len(questions), 2)
+                self.assertTrue(questions[0].startswith(f"一、{stem}"))
+
+    def test_subject_names_with_verb_prefixes_remain_section_headings(self):
+        for title in ("解析几何", "计算方法"):
+            with self.subTest(title=title):
+                questions, _ = split_questions([f"一、{title}\n1. 后续题"])
+                self.assertEqual(len(questions), 1)
+                self.assertTrue(questions[0].startswith(f"一、{title}"))
+
+    def test_chinese_numbered_questions_are_not_treated_as_headings(self):
+        questions, _ = split_questions([
+            "一、已知函数 f(x)，求定义域\n二、证明数列收敛",
+        ])
+        self.assertEqual(len(questions), 2)
+        self.assertTrue(questions[1].startswith("二、证明"))
+
     def test_consecutive_chinese_parenthesized_numbers_are_main_questions(self):
         questions, _ = split_questions(["（一）第一题\n（二）第二题\n（三）第三题"])
         self.assertEqual(len(questions), 3)

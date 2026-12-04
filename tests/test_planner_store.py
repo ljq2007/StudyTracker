@@ -1,9 +1,15 @@
+import http.client
 import json
 import tempfile
 import unittest
 from datetime import date, datetime
+from http.server import HTTPServer
 from pathlib import Path
+from threading import Thread
+from unittest.mock import patch
 
+from src.app import AppHandler
+from src.auth import AccountStore, SessionStore
 from src.planner_store import PlannerStore
 
 
@@ -65,6 +71,44 @@ class PlannerStoreTests(unittest.TestCase):
         plans = self.store.plans()
         self.assertEqual([plan["date"] for plan in plans], ["2026-11-30", "2026-12-02"])
 
+    def test_regeneration_preserves_started_task_today(self):
+        morning = self.plan()
+        morning["date"] = "2026-12-03"
+        evening = self.plan()
+        evening.update(date="2026-12-03", start="19:00", end="19:45")
+        self.store.replace_generated_plans([morning, evening], date(2026, 11, 30))
+        self.store.replace_generated_plans(
+            [], date(2026, 11, 30), preserve_before=datetime(2026, 12, 3, 15, 0),
+        )
+        self.assertEqual([plan["start"] for plan in self.store.plans()], ["08:00"])
+
+    def test_regeneration_keeps_skipped_subject_tasks(self):
+        math = self.plan()
+        math["date"] = "2026-12-05"
+        english = self.plan()
+        english.update(date="2026-12-05", start="10:00", end="10:45", course="英语")
+        self.store.replace_generated_plans([math, english], date(2026, 11, 30))
+        self.store.replace_generated_plans(
+            [], date(2026, 11, 30), preserve_before=datetime(2026, 12, 3, 15, 0),
+            keep_courses={"数学分析"},
+        )
+        self.assertEqual([plan["course"] for plan in self.store.plans()], ["数学分析"])
+
+    def test_past_plan_content_can_still_be_edited(self):
+        item = self.store.create_plan({
+            "date": "2026-12-01", "start": "09:00", "end": "09:45", "problem": "复习",
+        })
+        now = datetime(2026, 12, 3, 15, 0)
+        updated = self.store.update_plan(item["id"], {
+            "date": "2026-12-01", "start": "09:00", "end": "09:45",
+            "problem": "已完成：极限", "mistake_ids": [],
+        }, now=now)
+        self.assertEqual(updated["problem"], "已完成：极限")
+        with self.assertRaisesRegex(ValueError, "过去时段"):
+            self.store.update_plan(item["id"], {
+                "date": "2026-12-02", "start": "09:00", "end": "09:45",
+            }, now=now)
+
     def test_manual_adjustment_cannot_conflict_with_course(self):
         self.store.add_courses([self.course()])
         added = self.store.replace_generated_plans([self.plan()], date(2026, 11, 30))
@@ -104,6 +148,45 @@ class PlannerStoreTests(unittest.TestCase):
         self.assertEqual(manual[0]["kind"], "rest")
         with self.assertRaises(ValueError):
             self.store.update_subject_tags(["休息"])
+
+    def test_settings_support_custom_lunch_period(self):
+        saved = self.store.update_settings({
+            **self.store.settings(), "lunch_start": "12:15", "lunch_end": "12:45",
+        })
+        self.assertEqual((saved["lunch_start"], saved["lunch_end"]), ("12:15", "12:45"))
+        self.assertEqual(PlannerStore(self.store.path).settings()["lunch_end"], "12:45")
+        with self.assertRaisesRegex(ValueError, "午间休息"):
+            self.store.update_settings({
+                **self.store.settings(), "lunch_start": "13:00", "lunch_end": "12:00",
+            })
+        with self.assertRaisesRegex(ValueError, "学习窗口"):
+            self.store.update_settings({**self.store.settings(), "lunch_end": "23:00"})
+
+    def test_legacy_settings_receive_default_lunch_period(self):
+        self.store.path.write_text(json.dumps({
+            "courses": [], "plans": [],
+            "settings": {
+                "day_start": "09:00", "day_end": "20:00",
+                "session_minutes": 30, "break_minutes": 5,
+            },
+        }), encoding="utf-8")
+        settings = self.store.settings()
+        self.assertEqual(settings["day_start"], "09:00")
+        self.assertEqual((settings["lunch_start"], settings["lunch_end"]), ("12:00", "13:30"))
+
+    def test_legacy_short_learning_window_can_still_update_settings(self):
+        self.store.path.write_text(json.dumps({
+            "courses": [], "plans": [],
+            "settings": {
+                "day_start": "08:00", "day_end": "12:00",
+                "session_minutes": 45, "break_minutes": 10,
+            },
+        }), encoding="utf-8")
+        settings = self.store.settings()
+        self.assertEqual((settings["lunch_start"], settings["lunch_end"]), ("08:00", "08:00"))
+        saved = self.store.update_settings({"session_minutes": 30})
+        self.assertEqual(saved["session_minutes"], 30)
+        self.assertEqual((saved["lunch_start"], saved["lunch_end"]), ("08:00", "08:00"))
 
     def test_subject_minutes_are_persisted_and_validated(self):
         saved = self.store.update_subject_minutes({"数学分析": 60, "几何": 30})
@@ -161,18 +244,28 @@ class PlannerStoreTests(unittest.TestCase):
         self.store.delete_plan(copied[0]["id"])
         self.assertEqual(self.store.ensure_week_copy(date(2026, 12, 9), {1}), [])
 
-    def test_clear_week_preserves_courses_other_weeks_and_copy_marker(self):
+    def test_clear_week_preserves_history_courses_other_weeks_and_copy_marker(self):
         self.store.add_courses([self.course()])
         previous = self.plan()
         previous["date"] = "2026-11-23"
-        current = self.plan()
-        current["date"] = "2026-11-30"
+        history = self.plan()
+        history["date"] = "2026-11-30"
+        future = self.plan()
+        future.update(date="2026-12-02", start="14:00", end="14:45")
         self.store.replace_generated_plans([previous], date(2026, 11, 23))
-        self.store.replace_generated_plans([current], date(2026, 11, 30))
+        self.store.replace_generated_plans([history, future], date(2026, 11, 30))
         self.assertEqual(self.store.clear_week_plans(date(2026, 11, 30), today=date(2026, 12, 1)), 1)
-        self.assertEqual([plan["date"] for plan in self.store.plans()], ["2026-11-23"])
+        self.assertEqual(
+            [plan["date"] for plan in self.store.plans()], ["2026-11-23", "2026-11-30"],
+        )
         self.assertEqual(len(self.store.courses()), 1)
         self.assertEqual(self.store.ensure_week_copy(date(2026, 12, 1), set()), [])
+
+    def test_clear_past_week_is_rejected(self):
+        self.store.replace_generated_plans([self.plan()], date(2026, 11, 30))
+        with self.assertRaisesRegex(ValueError, "过去周"):
+            self.store.clear_week_plans(date(2026, 11, 30), today=date(2026, 12, 7))
+        self.assertEqual(len(self.store.plans()), 1)
 
     def test_week_copy_filters_multiple_mistake_links(self):
         plan = self.plan()
@@ -248,6 +341,97 @@ class PlannerStoreTests(unittest.TestCase):
         })
         self.assertEqual(settings["session_minutes"], 30)
         self.assertEqual(self.store.settings()["day_start"], "09:00")
+
+
+class _QuietAppHandler(AppHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+class PlannerApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        root = Path(self.temporary.name)
+        AppHandler.accounts = AccountStore(
+            root / "accounts.json", root / "users",
+            root / "mistakes.json", root / "planner.json",
+        )
+        AppHandler.sessions = SessionStore()
+        self.server = HTTPServer(("127.0.0.1", 0), _QuietAppHandler)
+        self.thread = Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        status, payload, cookie = self.post("/api/auth/register", {
+            "username": "ApiTest", "password": "test-password",
+        }, authenticated=False)
+        self.assertEqual(status, 201)
+        self.cookie = cookie.split(";", 1)[0]
+        _, self.planner = AppHandler.accounts.stores(payload["user"]["id"])
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self.temporary.cleanup()
+
+    def post(self, path, payload, authenticated=True):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        headers = {"Content-Type": "application/json"}
+        if authenticated:
+            headers["Cookie"] = self.cookie
+        connection.request("POST", path, json.dumps(payload).encode("utf-8"), headers)
+        response = connection.getresponse()
+        body = response.read()
+        result = response.status, json.loads(body), response.getheader("Set-Cookie")
+        connection.close()
+        return result
+
+    @staticmethod
+    def auto_plan(course, day, start, end):
+        return {
+            "mistake_ids": [], "course": course, "problem": f"复习{course}",
+            "date": day, "start": start, "end": end,
+            "source": "auto", "adjusted": False,
+        }
+
+    def test_generate_endpoint_preserves_started_and_same_subject_future_tasks(self):
+        added = self.planner.replace_generated_plans([
+            self.auto_plan("数学分析", "2026-12-03", "08:00", "08:45"),
+            self.auto_plan("数学分析", "2026-12-04", "10:00", "10:45"),
+            self.auto_plan("线性代数", "2026-12-04", "09:00", "09:45"),
+        ], date(2026, 11, 30))
+        self.assertEqual([plan["id"] for plan in added], [1, 2, 3])
+        with patch("src.app.datetime", wraps=datetime) as datetime_mock:
+            datetime_mock.now.return_value = datetime(2026, 12, 3, 15, 0)
+            status, payload, _ = self.post("/api/planner/generate", {
+                "week_start": "2026-11-30",
+                "subjects": ["数学分析", "线性代数"],
+                "subject_minutes": {"数学分析": 45, "线性代数": 45},
+                "subject_blocks": {"数学分析": 1, "线性代数": 2},
+            })
+        self.assertEqual(status, 201)
+        self.assertEqual(payload["count"], 2)
+        self.assertEqual(payload["skipped_subjects"], ["数学分析"])
+        self.assertEqual(payload["unscheduled_subjects"], [])
+        self.assertTrue(all(item["course"] == "线性代数" for item in payload["items"]))
+
+        plans = self.planner.plans()
+        math_plans = [plan for plan in plans if plan["course"] == "数学分析"]
+        self.assertEqual([
+            (plan["id"], plan["date"], plan["start"], plan["end"])
+            for plan in math_plans
+        ], [
+            (1, "2026-12-03", "08:00", "08:45"),
+            (2, "2026-12-04", "10:00", "10:45"),
+        ])
+        self.assertEqual(len([plan for plan in plans if plan["course"] == "线性代数"]), 2)
+        self.assertNotIn(3, [plan["id"] for plan in plans])
+        for generated in payload["items"]:
+            for preserved in math_plans:
+                if generated["date"] == preserved["date"]:
+                    self.assertFalse(
+                        generated["start"] < preserved["end"]
+                        and preserved["start"] < generated["end"]
+                    )
 
 
 if __name__ == "__main__":

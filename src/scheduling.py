@@ -40,7 +40,9 @@ def free_intervals(
 ) -> list[dict]:
     start = time_to_minutes(settings["day_start"])
     end = time_to_minutes(settings["day_end"])
-    busy = [(12 * 60, 13 * 60 + 30)]
+    lunch_start = time_to_minutes(settings.get("lunch_start", "12:00"))
+    lunch_end = time_to_minutes(settings.get("lunch_end", "13:30"))
+    busy = [(lunch_start, lunch_end)] if lunch_start < lunch_end else []
     for course in courses:
         if course["weekday"] == day.isoweekday():
             busy.append((

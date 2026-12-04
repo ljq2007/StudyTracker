@@ -16,6 +16,11 @@ SECTION_HEADING = re.compile(
     r"解答题|简答题|综合题|论述题|应用题|作图题|实验题)"
     r"(?:\s*[（(][^）)]*[）)])?\s*[:：。．.]?\s*$"
 )
+CHINESE_SECTION = re.compile(r"^\s*[一二三四五六七八九十]{1,3}、\s*(.+?)\s*$")
+SECTION_QUESTION_START = re.compile(
+    r"^(?:下列|若|如果|假如|已知|设|求|计算(?!方法)|证明|判断|解答|解(?!析)|选择|填空|"
+    r"作图|推导|比较|分析|说明|回答|简述|论述|讨论|化简|验证|确定|写出)"
+)
 PAREN_NUMBER = re.compile(r"^\s*[（(]\s*(\d{1,3}|[一二三四五六七八九十]{1,3})\s*[）)]")
 LEADING_NUMBER = re.compile(r"^\s*(\d{1,3})\s*(?:[、.．]|\))")
 DECLARED_NUMBER = re.compile(r"^\s*第\s*(\d{1,3}|[一二三四五六七八九十百]{1,3})\s*题")
@@ -56,13 +61,25 @@ def _marker_number(line: str) -> int | None:
     return None
 
 
+def _is_section_heading(line: str) -> bool:
+    if SECTION_HEADING.match(line):
+        return True
+    match = CHINESE_SECTION.match(line)
+    if not match:
+        return False
+    title = match.group(1).strip().rstrip(":：").rstrip()
+    if not title or len(title) > 20 or re.search(r"[。．？?！!，,；;=<>≤≥]", title):
+        return False
+    return SECTION_QUESTION_START.match(title) is None
+
+
 def _question_starts(lines: list[str]) -> list[int]:
     starts = []
     last_main_number = None
     subquestion_run = False
     has_main_in_section = False
     for index, line in enumerate(lines):
-        if SECTION_HEADING.match(line):
+        if _is_section_heading(line):
             last_main_number = None
             subquestion_run = False
             has_main_in_section = False
@@ -106,7 +123,7 @@ def split_questions(pages: list[str]) -> tuple[list[str], list[str]]:
         heading_index = start - 1
         while heading_index >= 0 and not lines[heading_index].strip():
             heading_index -= 1
-        if heading_index >= 0 and SECTION_HEADING.match(lines[heading_index]):
+        if heading_index >= 0 and _is_section_heading(lines[heading_index]):
             segment_starts.append(heading_index)
         else:
             segment_starts.append(start)

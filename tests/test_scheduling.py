@@ -17,6 +17,13 @@ class SchedulingTests(unittest.TestCase):
             ("08:00", "10:00"), ("13:30", "18:00"), ("19:00", "22:00"),
         ])
 
+    def test_custom_lunch_period_changes_free_intervals(self):
+        settings = dict(self.settings, lunch_start="12:30", lunch_end="13:00")
+        slots = free_intervals(date(2026, 12, 1), [], [], settings)
+        self.assertEqual([(slot["start"], slot["end"]) for slot in slots], [
+            ("08:00", "12:30"), ("13:00", "22:00"),
+        ])
+
     def test_subjects_get_custom_tasks_without_mistakes(self):
         plans = generate_weekly_plans(
             self.courses, [], self.settings, ["数学分析", "几何"], date(2026, 11, 30),

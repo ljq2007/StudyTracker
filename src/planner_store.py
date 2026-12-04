@@ -10,6 +10,8 @@ from .scheduling import time_to_minutes
 DEFAULT_SETTINGS = {
     "day_start": "08:00",
     "day_end": "22:00",
+    "lunch_start": "12:00",
+    "lunch_end": "13:30",
     "session_minutes": 45,
     "break_minutes": 10,
 }
@@ -36,11 +38,22 @@ class PlannerStore:
             raise ValueError("课表数据文件无法解析") from exc
         if not isinstance(data, dict) or not isinstance(data.get("courses"), list) or not isinstance(data.get("plans"), list):
             raise ValueError("课表数据文件格式无效")
-        data.setdefault("settings", dict(DEFAULT_SETTINGS))
         data.setdefault("subject_tags", [])
         data.setdefault("subject_minutes", {})
         data.setdefault("subject_blocks", {})
         data.setdefault("copied_weeks", [])
+        raw_settings = data.get("settings", {})
+        settings = dict(DEFAULT_SETTINGS)
+        settings.update(raw_settings)
+        if "lunch_start" not in raw_settings and "lunch_end" not in raw_settings:
+            day_start = time_to_minutes(settings["day_start"])
+            day_end = time_to_minutes(settings["day_end"])
+            lunch_start = time_to_minutes(settings["lunch_start"])
+            lunch_end = time_to_minutes(settings["lunch_end"])
+            if lunch_start < day_start or lunch_end > day_end or lunch_start >= lunch_end:
+                settings["lunch_start"] = settings["day_start"]
+                settings["lunch_end"] = settings["day_start"]
+        data["settings"] = settings
         for plan in data["plans"]:
             if "mistake_ids" not in plan:
                 old_id = plan.get("mistake_id")
@@ -66,16 +79,22 @@ class PlannerStore:
 
     def clear_week_plans(self, start_day: date, today: date | None = None) -> int:
         week = week_start(start_day)
-        dates = {day.isoformat() for day in week_dates(week)}
+        days = week_dates(week)
+        if today is not None and days[-1] < today:
+            raise ValueError("过去周仅用于查看，不能清空")
+        dates = {day.isoformat() for day in days}
+        is_current_week = today is not None and week == week_start(today)
+        today_text = today.isoformat() if is_current_week else None
         data = self._load()
-        kept = [plan for plan in data["plans"] if plan["date"] not in dates]
+        kept = [
+            plan for plan in data["plans"]
+            if plan["date"] not in dates
+            or (today_text is not None and plan["date"] < today_text)
+        ]
         removed = len(data["plans"]) - len(kept)
         data["plans"] = kept
         current_key = week.isoformat()
-        should_mark = (
-            today is not None and week == week_start(today)
-            and current_key not in data["copied_weeks"]
-        )
+        should_mark = is_current_week and current_key not in data["copied_weeks"]
         if should_mark:
             data["copied_weeks"].append(current_key)
         if removed or should_mark:
@@ -258,14 +277,24 @@ class PlannerStore:
 
     def update_settings(self, record: dict) -> dict:
         data = self._load()
+        current = data["settings"]
         settings = {
-            "day_start": record.get("day_start"),
-            "day_end": record.get("day_end"),
-            "session_minutes": record.get("session_minutes"),
-            "break_minutes": record.get("break_minutes"),
+            field: record.get(field, current[field])
+            for field in (
+                "day_start", "day_end", "lunch_start", "lunch_end",
+                "session_minutes", "break_minutes",
+            )
         }
-        if time_to_minutes(settings["day_start"]) >= time_to_minutes(settings["day_end"]):
+        day_start = time_to_minutes(settings["day_start"])
+        day_end = time_to_minutes(settings["day_end"])
+        if day_start >= day_end:
             raise ValueError("每日学习开始时间必须早于结束时间")
+        lunch_start = time_to_minutes(settings["lunch_start"])
+        lunch_end = time_to_minutes(settings["lunch_end"])
+        if lunch_start > lunch_end:
+            raise ValueError("午间休息开始时间不能晚于结束时间")
+        if lunch_start < day_start or lunch_end > day_end:
+            raise ValueError("午间休息应在每日学习窗口内")
         if type(settings["session_minutes"]) is not int or not 10 <= settings["session_minutes"] <= 180:
             raise ValueError("单次复习时长应在 10 到 180 分钟之间")
         if type(settings["break_minutes"]) is not int or not 0 <= settings["break_minutes"] <= 60:
@@ -274,21 +303,36 @@ class PlannerStore:
         self._save(data)
         return settings
 
+    @staticmethod
+    def is_regenerable(
+        plan: dict,
+        dates: set[str],
+        preserve_before: date | datetime | None = None,
+        keep_courses: set[str] | None = None,
+    ) -> bool:
+        if plan["date"] not in dates or plan["source"] != "auto" or plan["adjusted"]:
+            return False
+        if keep_courses and plan.get("course") in keep_courses:
+            return False
+        if isinstance(preserve_before, datetime):
+            plan_start = datetime.fromisoformat(f"{plan['date']}T{plan['start']}")
+            return plan_start >= preserve_before
+        if preserve_before is not None:
+            return date.fromisoformat(plan["date"]) >= preserve_before
+        return True
+
     def replace_generated_plans(
         self,
         plans: list[dict],
         start_day: date,
-        preserve_before: date | None = None,
+        preserve_before: date | datetime | None = None,
+        keep_courses: set[str] | None = None,
     ) -> list[dict]:
         data = self._load()
         dates = {day.isoformat() for day in week_dates(start_day)}
         kept = [
             plan for plan in data["plans"]
-            if plan["date"] not in dates or plan["source"] != "auto" or plan["adjusted"]
-            or (
-                preserve_before is not None
-                and date.fromisoformat(plan["date"]) < preserve_before
-            )
+            if not self.is_regenerable(plan, dates, preserve_before, keep_courses)
         ]
         next_id = max((plan["id"] for plan in data["plans"]), default=0) + 1
         added = []
@@ -327,7 +371,10 @@ class PlannerStore:
         start, end = time_to_minutes(updated["start"]), time_to_minutes(updated["end"])
         if start >= end:
             raise ValueError("任务开始时间必须早于结束时间")
-        if now:
+        time_changed = existing is None or any(
+            updated[field] != existing.get(field) for field in ("date", "start", "end")
+        )
+        if now and time_changed:
             current_minutes = now.hour * 60 + now.minute
             if day < now.date() or (day == now.date() and start < current_minutes):
                 raise ValueError("任务不能安排在过去时段")

@@ -232,6 +232,10 @@
             <div><label for="setting-day-end">每日结束</label><input id="setting-day-end" type="time" required></div>
           </div>
           <div class="field-row">
+            <div><label for="setting-lunch-start">午间休息开始</label><input id="setting-lunch-start" type="time" required></div>
+            <div><label for="setting-lunch-end">午间休息结束</label><input id="setting-lunch-end" type="time" required></div>
+          </div>
+          <div class="field-row">
             <div><label for="setting-session">单次复习（分钟）</label><input id="setting-session" type="number" min="10" max="180" required></div>
             <div><label for="setting-break">复习间隔（分钟）</label><input id="setting-break" type="number" min="0" max="60" required></div>
           </div>
@@ -246,7 +250,7 @@
 
       <div class="panel planner-panel">
         <h3>选择本次安排的科目</h3>
-        <p class="form-note">为每科设置总复习分钟数和拆分块数（1–6 块）；同科时间块优先分散到不同日期，不足时再使用同一天的不同空闲区间。自动排程避开 12:00–13:30，同科有课日总时长先减少 25%（每块至少 10 分钟）。</p>
+        <p class="form-note">为每科设置总复习分钟数和拆分块数（1–6 块）；同科时间块优先分散到不同日期，不足时再使用同一天的不同空闲区间。自动排程避开所设置的午间休息时段，同科有课日总时长先减少 25%（每块至少 10 分钟）。</p>
         <p class="form-note">错题录入时的“课程”与这里的科目对应。</p>
         <div id="planner-subjects" class="subject-checks"></div>
         <div class="card-actions">
@@ -258,7 +262,7 @@
 
       <div class="panel planner-panel">
         <h3>本周空闲时间</h3>
-        <p class="form-note">已扣除上课、休息、现有任务和自动排程避让的午间 12:00–13:30。</p>
+        <p class="form-note">已扣除上课、休息、现有任务和排程设置中的午间休息时段。</p>
         <div id="free-slot-list" class="compact-list"></div>
       </div>
 
@@ -273,9 +277,10 @@
             <button id="week-current" class="button secondary" type="button">本周</button>
             <button id="week-next" class="button secondary" type="button">下一周</button>
             <button id="add-week-task" class="button primary" type="button">新增任务</button>
-            <button id="clear-week-plans" class="button secondary" type="button">清空本周任务</button>
+            <button id="clear-week-plans" class="button secondary" type="button">清空显示周任务</button>
           </div>
         </div>
+        <p class="form-note">过去周仅用于查看，不能重新生成或清空；清空本周时会保留今天以前的任务。</p>
         <p class="form-note">灰色为课程，蓝色为休息，绿色为复习任务。点击任务可调整时段、修改内容或关联错题。</p>
         <div class="week-grid-wrapper">
           <table id="week-grid">

@@ -227,6 +227,10 @@ function renderWeekTable(data) {
     return day;
   });
   $("#week-label").textContent = `${data.week_start} 至 ${dateText(days[6])}`;
+  const clearButton = $("#clear-week-plans");
+  const isPastWeek = dateText(days[6]) < data.today;
+  clearButton.disabled = isPastWeek;
+  clearButton.title = isPastWeek ? "过去周仅用于查看，不能清空" : "";
   const header = $("#week-grid-header");
   header.replaceChildren(makeElement("th", "", "时间"));
   days.forEach((day, index) => {
@@ -408,6 +412,8 @@ async function loadPlanner() {
     renderWeekTable(data);
     $("#setting-day-start").value = data.settings.day_start;
     $("#setting-day-end").value = data.settings.day_end;
+    $("#setting-lunch-start").value = data.settings.lunch_start;
+    $("#setting-lunch-end").value = data.settings.lunch_end;
     $("#setting-session").value = data.settings.session_minutes;
     $("#setting-break").value = data.settings.break_minutes;
   } catch (error) {
@@ -695,6 +701,8 @@ $("#settings-form").addEventListener("submit", async (event) => {
     await api("/api/planner/settings", jsonOptions("PUT", {
       day_start: $("#setting-day-start").value,
       day_end: $("#setting-day-end").value,
+      lunch_start: $("#setting-lunch-start").value,
+      lunch_end: $("#setting-lunch-end").value,
       session_minutes: Number($("#setting-session").value),
       break_minutes: Number($("#setting-break").value),
     }));
@@ -788,14 +796,17 @@ $("#add-week-task").addEventListener("click", () => {
 
 $("#clear-week-plans").addEventListener("click", async () => {
   const label = $("#week-label").textContent;
-  if (!window.confirm(`确定清空 ${label} 的全部复习任务吗？固定课程、错题和其他周数据会保留。`)) return;
+  const today = new Date(`${currentWeekData.today}T00:00:00`);
+  const isCurrentWeek = dateText(visibleWeekStart) === dateText(mondayOf(today));
+  const historyNote = isCurrentWeek ? "今天以前的任务会保留；" : "";
+  if (!window.confirm(`确定清空 ${label} 中可清空的复习任务吗？${historyNote}固定课程、错题和其他周数据会保留。`)) return;
   const button = $("#clear-week-plans");
   button.disabled = true;
   try {
     const data = await api("/api/planner/clear", jsonOptions("POST", {
       week_start: dateText(visibleWeekStart),
     }));
-    showToast(data.count ? `已清空 ${data.count} 项本周任务` : "这一周没有可清空的复习任务");
+    showToast(data.count ? `已清空 ${data.count} 项可清空任务` : "这一周没有可清空的复习任务");
     await loadPlanner();
   } catch (error) {
     showToast(error.message);
