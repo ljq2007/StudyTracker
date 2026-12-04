@@ -200,6 +200,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 subjects = data.get("subjects", [])
                 if not isinstance(subjects, list) or not all(isinstance(item, str) and item.strip() for item in subjects):
                     raise ValueError("科目列表格式无效")
+                mode = data.get("mode", "week")
+                if mode not in {"week", "remaining"}:
+                    raise ValueError("生成模式无效")
                 start_text = data.get("week_start", date.today().isoformat())
                 if not isinstance(start_text, str):
                     raise ValueError("周起始日期格式无效")
@@ -216,17 +219,21 @@ class AppHandler(BaseHTTPRequestHandler):
                 )
                 dates = {day.isoformat() for day in week_dates(start)}
                 all_plans = self.planner.plans()
-                existing_subjects = {
-                    plan.get("course") for plan in all_plans
-                    if plan["date"] in dates and plan.get("course")
-                    and not self.planner.is_regenerable(plan, dates, now)
-                }
                 requested_subjects = list(dict.fromkeys(subjects))
-                keep_courses = set(requested_subjects) & existing_subjects
-                existing_plans = [
-                    plan for plan in all_plans
-                    if not self.planner.is_regenerable(plan, dates, now, keep_courses)
-                ]
+                existing_subjects = set()
+                keep_courses = set()
+                existing_plans = all_plans
+                if mode == "week":
+                    existing_subjects = {
+                        plan.get("course") for plan in all_plans
+                        if plan["date"] in dates and plan.get("course")
+                        and not self.planner.is_regenerable(plan, dates, now)
+                    }
+                    keep_courses = set(requested_subjects) & existing_subjects
+                    existing_plans = [
+                        plan for plan in all_plans
+                        if not self.planner.is_regenerable(plan, dates, now, keep_courses)
+                    ]
                 generated = generate_weekly_plans(
                     self.planner.courses(),
                     existing_plans,
@@ -236,10 +243,14 @@ class AppHandler(BaseHTTPRequestHandler):
                     now=now,
                     subject_minutes=subject_minutes,
                     subject_blocks=subject_blocks,
+                    allow_existing_subjects=mode == "remaining",
                 )
-                items = self.planner.replace_generated_plans(
-                    generated, start, preserve_before=now, keep_courses=keep_courses,
-                )
+                if mode == "remaining":
+                    items = self.planner.append_generated_plans(generated)
+                else:
+                    items = self.planner.replace_generated_plans(
+                        generated, start, preserve_before=now, keep_courses=keep_courses,
+                    )
                 generated_subjects = {plan["course"] for plan in generated}
                 skipped_subjects = [
                     subject for subject in requested_subjects if subject in existing_subjects
@@ -249,6 +260,7 @@ class AppHandler(BaseHTTPRequestHandler):
                     if subject not in existing_subjects and subject not in generated_subjects
                 ]
                 self._json(201, {
+                    "mode": mode,
                     "items": items,
                     "count": len(items),
                     "skipped_subjects": skipped_subjects,

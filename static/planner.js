@@ -723,7 +723,7 @@ $("#planner-select-none").addEventListener("click", () => {
   plannerSubjectSelection = new Set();
 });
 
-$("#generate-plans").addEventListener("click", async () => {
+async function generatePlans(mode, button) {
   const subjects = Array.from(document.querySelectorAll(".planner-subject:checked")).map((item) => item.value);
   if (!subjects.length) {
     showToast("请至少选择一个需要安排的科目");
@@ -751,10 +751,10 @@ $("#generate-plans").addEventListener("click", async () => {
     subjectMinutes[subject] = minutes;
     subjectBlocks[subject] = blocks;
   }
-  const button = $("#generate-plans");
   button.disabled = true;
   try {
     const data = await api("/api/planner/generate", jsonOptions("POST", {
+      mode,
       subjects,
       subject_minutes: subjectMinutes,
       subject_blocks: subjectBlocks,
@@ -763,7 +763,11 @@ $("#generate-plans").addEventListener("click", async () => {
     const skipped = data.skipped_subjects || [];
     const unscheduled = data.unscheduled_subjects || [];
     const messages = [];
-    if (data.count) messages.push(`已生成 ${data.count} 项复习安排`);
+    if (data.count) {
+      messages.push(mode === "remaining"
+        ? `已在当周剩余时间追加 ${data.count} 项复习安排`
+        : `已生成 ${data.count} 项整周复习安排`);
+    }
     if (skipped.length) messages.push(`${skipped.join("、")}本周已有任务，未重复生成`);
     if (unscheduled.length) messages.push(`${unscheduled.join("、")}因空闲时间不足未生成`);
     showToast(messages.length ? messages.join("；") : "未生成新的复习安排");
@@ -773,6 +777,14 @@ $("#generate-plans").addEventListener("click", async () => {
   } finally {
     button.disabled = false;
   }
+}
+
+$("#generate-week-plans").addEventListener("click", (event) => {
+  generatePlans("week", event.currentTarget);
+});
+
+$("#generate-remaining-plans").addEventListener("click", (event) => {
+  generatePlans("remaining", event.currentTarget);
 });
 
 $("#week-previous").addEventListener("click", () => {

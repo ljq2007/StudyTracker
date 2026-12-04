@@ -345,6 +345,21 @@ class PlannerStore:
         self._save(data)
         return added
 
+    def append_generated_plans(self, plans: list[dict]) -> list[dict]:
+        if not plans:
+            return []
+        data = self._load()
+        next_id = max((plan["id"] for plan in data["plans"]), default=0) + 1
+        added = []
+        for plan in plans:
+            item = dict(plan)
+            item["id"] = next_id
+            next_id += 1
+            added.append(item)
+        data["plans"].extend(added)
+        self._save(data)
+        return added
+
     def _plan_for_save(
         self,
         data: dict,

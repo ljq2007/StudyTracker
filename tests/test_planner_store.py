@@ -433,6 +433,53 @@ class PlannerApiTests(unittest.TestCase):
                         and preserved["start"] < generated["end"]
                     )
 
+    def test_remaining_generate_appends_and_preserves_all_existing_tasks(self):
+        self.planner.replace_generated_plans([
+            self.auto_plan("数学分析", "2026-12-03", "08:00", "08:45"),
+            self.auto_plan("数学分析", "2026-12-04", "10:00", "10:45"),
+        ], date(2026, 11, 30))
+        before = self.planner.plans()
+        with patch("src.app.datetime", wraps=datetime) as datetime_mock:
+            datetime_mock.now.return_value = datetime(2026, 12, 3, 15, 0)
+            status, payload, _ = self.post("/api/planner/generate", {
+                "mode": "remaining",
+                "week_start": "2026-11-30",
+                "subjects": ["数学分析"],
+                "subject_minutes": {"数学分析": 45},
+                "subject_blocks": {"数学分析": 1},
+            })
+        self.assertEqual(status, 201)
+        self.assertEqual(payload["mode"], "remaining")
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["skipped_subjects"], [])
+        self.assertEqual(payload["unscheduled_subjects"], [])
+
+        after = self.planner.plans()
+        self.assertEqual(len(after), 3)
+        self.assertEqual([plan for plan in after if plan["id"] in {1, 2}], before)
+        added = payload["items"][0]
+        self.assertEqual(added["id"], 3)
+        self.assertEqual(added["course"], "数学分析")
+        self.assertGreaterEqual(added["date"], "2026-12-03")
+        if added["date"] == "2026-12-03":
+            self.assertGreaterEqual(added["start"], "15:00")
+        for preserved in before:
+            if added["date"] == preserved["date"]:
+                self.assertFalse(
+                    added["start"] < preserved["end"]
+                    and preserved["start"] < added["end"]
+                )
+
+    def test_generate_rejects_unknown_mode(self):
+        status, payload, _ = self.post("/api/planner/generate", {
+            "mode": "fortnight",
+            "week_start": "2026-11-30",
+            "subjects": ["数学分析"],
+        })
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "生成模式无效")
+        self.assertEqual(self.planner.plans(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

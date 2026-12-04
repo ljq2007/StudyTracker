@@ -253,10 +253,13 @@
         <p class="form-note">为每科设置总复习分钟数和拆分块数（1–6 块）；同科时间块优先分散到不同日期，不足时再使用同一天的不同空闲区间。自动排程避开所设置的午间休息时段，同科有课日总时长先减少 25%（每块至少 10 分钟）。</p>
         <p class="form-note">错题录入时的“课程”与这里的科目对应。</p>
         <div id="planner-subjects" class="subject-checks"></div>
+        <p class="form-note"><strong>生成整周复习安排：</strong>按整周科目设置重新生成可替换的自动任务；历史、已开始、手动调整及被跳过科目的任务保留，更适合长期复习规划。</p>
+        <p class="form-note"><strong>生成当周剩余复习安排：</strong>当周全部已有任务均不变，只从当前时刻后的剩余空闲时间追加新任务；过去任务不变，更适合临时短期复习冲刺。</p>
         <div class="card-actions">
           <button id="planner-select-all" class="button secondary" type="button">全选</button>
           <button id="planner-select-none" class="button secondary" type="button">全不选</button>
-          <button id="generate-plans" class="button primary" type="button">生成这一周复习安排</button>
+          <button id="generate-week-plans" class="button primary" type="button">生成整周复习安排</button>
+          <button id="generate-remaining-plans" class="button secondary" type="button">生成当周剩余复习安排</button>
         </div>
       </div>
 

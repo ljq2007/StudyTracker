@@ -248,6 +248,7 @@ def generate_weekly_plans(
     now: datetime | None = None,
     subject_minutes: dict[str, int] | None = None,
     subject_blocks: dict[str, int] | None = None,
+    allow_existing_subjects: bool = False,
 ) -> list[dict]:
     days = week_dates(start_day)
     day_texts = {day.isoformat() for day in days}
@@ -258,7 +259,7 @@ def generate_weekly_plans(
     generated = []
     occupied = list(week_plans)
     for subject in dict.fromkeys(subjects):
-        if subject in planned_subjects:
+        if subject in planned_subjects and not allow_existing_subjects:
             continue
         blocks = block_counts.get(subject, 1)
         base_total = durations.get(subject, settings["session_minutes"])

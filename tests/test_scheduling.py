@@ -114,6 +114,21 @@ class SchedulingTests(unittest.TestCase):
         )
         self.assertEqual(plans, [])
 
+    def test_existing_subject_can_receive_additional_tasks_when_enabled(self):
+        existing = [{
+            "mistake_ids": [], "course": "几何", "date": "2026-11-30",
+            "start": "08:00", "end": "09:00", "source": "manual", "adjusted": True,
+        }]
+        plans = generate_weekly_plans(
+            [], existing, self.settings, ["几何"], date(2026, 11, 30),
+            subject_minutes={"几何": 30}, allow_existing_subjects=True,
+        )
+        self.assertEqual(len(plans), 1)
+        self.assertEqual((plans[0]["date"], plans[0]["start"], plans[0]["end"]), (
+            "2026-12-01", "08:00", "08:30",
+        ))
+        self.assertEqual(existing[0]["start"], "08:00")
+
     def test_today_does_not_schedule_in_past(self):
         plans = generate_weekly_plans(
             [], [], self.settings, ["数学分析"], date(2026, 11, 30),
