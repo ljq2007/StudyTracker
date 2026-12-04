@@ -470,6 +470,20 @@ class PlannerApiTests(unittest.TestCase):
                     and preserved["start"] < added["end"]
                 )
 
+    def test_generate_rejects_past_week_in_both_modes(self):
+        for mode in ("week", "remaining"):
+            with self.subTest(mode=mode):
+                with patch("src.app.datetime", wraps=datetime) as datetime_mock:
+                    datetime_mock.now.return_value = datetime(2026, 12, 7, 9, 0)
+                    status, payload, _ = self.post("/api/planner/generate", {
+                        "mode": mode,
+                        "week_start": "2026-11-30",
+                        "subjects": ["数学分析"],
+                    })
+                self.assertEqual(status, 400)
+                self.assertIn("过去周", payload["error"])
+        self.assertEqual(self.planner.plans(), [])
+
     def test_generate_rejects_unknown_mode(self):
         status, payload, _ = self.post("/api/planner/generate", {
             "mode": "fortnight",

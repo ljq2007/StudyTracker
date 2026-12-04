@@ -27,6 +27,13 @@ function mondayOf(value) {
 
 let visibleWeekStart = mondayOf(new Date());
 
+function visibleWeekIsPast() {
+  if (!currentWeekData) return false;
+  const weekEnd = new Date(visibleWeekStart);
+  weekEnd.setDate(weekEnd.getDate() + 6);
+  return dateText(weekEnd) < currentWeekData.today;
+}
+
 function formatDay(value) {
   return new Intl.DateTimeFormat("zh-CN", {
     month: "numeric",
@@ -228,9 +235,16 @@ function renderWeekTable(data) {
   });
   $("#week-label").textContent = `${data.week_start} 至 ${dateText(days[6])}`;
   const clearButton = $("#clear-week-plans");
-  const isPastWeek = dateText(days[6]) < data.today;
+  const isPastWeek = visibleWeekIsPast();
   clearButton.disabled = isPastWeek;
   clearButton.title = isPastWeek ? "过去周仅用于查看，不能清空" : "";
+  [$("#generate-week-plans"), $("#generate-remaining-plans")].forEach((button) => {
+    button.disabled = isPastWeek;
+    button.title = isPastWeek ? "过去周仅用于查看，不能生成复习安排" : "";
+  });
+  $("#generation-status").textContent = isPastWeek
+    ? "当前为过去周，两个生成按钮均已禁用。请点击“本周”或“下一周”后再生成复习安排。"
+    : "";
   const header = $("#week-grid-header");
   header.replaceChildren(makeElement("th", "", "时间"));
   days.forEach((day, index) => {
@@ -724,6 +738,10 @@ $("#planner-select-none").addEventListener("click", () => {
 });
 
 async function generatePlans(mode, button) {
+  if (visibleWeekIsPast()) {
+    showToast("过去周仅用于查看，请切换到本周或未来周再生成复习安排");
+    return;
+  }
   const subjects = Array.from(document.querySelectorAll(".planner-subject:checked")).map((item) => item.value);
   if (!subjects.length) {
     showToast("请至少选择一个需要安排的科目");
@@ -775,7 +793,7 @@ async function generatePlans(mode, button) {
   } catch (error) {
     showToast(error.message);
   } finally {
-    button.disabled = false;
+    button.disabled = visibleWeekIsPast();
   }
 }
 
